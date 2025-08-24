@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pocitová mapa sveta</title>
+
+<!-- Leaflet CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<!-- Firebase compat SDK -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+<style>
+/* Top lišta so smajlíkmi */
+.top {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(21,25,35,0.9);
+  padding: 10px 16px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.35);
+  backdrop-filter: blur(6px);
+  z-index: 10000;
+  color: white;
+  font-weight: bold;
+}
+
+.emoji-container {
+  display: flex;
+  gap: 8px;
+}
+
+.emoji {
+  font-size: 22px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  border: none;
+  background: #1b2130;
+  transition: .2s;
+}
+
+.emoji:hover {
+  transform: translateY(-1px);
+  background: #232a3b;
+}
+
+/* Formulár */
+#form {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  display:none;
+  background: rgba(30,35,45,0.95);
+  padding: 12px 16px;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.35);
+  z-index: 10000;
+  color: white;
+}
+
+input, button {
+  padding:5px;
+  margin:5px;
+  border-radius:6px;
+  border:none;
+}
+
+button {
+  cursor:pointer;
+  background:#1b2130;
+  color:white;
+  font-weight:bold;
+  transition:.2s;
+}
+
+button:hover {
+  background:#232a3b;
+}
+
+/* Mapa */
+#map {height:100vh; width:100%; margin:0; padding:0;}
+</style>
+</head>
+<body>
+
+<!-- Top lišta -->
+<div class="top">
+  👉 Ako sa cítiš?
+  <div class="emoji-container">
+    <span class="emoji" data-color="green">😊</span>
+    <span class="emoji" data-color="blue">😐</span>
+    <span class="emoji" data-color="red">😢</span>
+    <span class="emoji" data-color="orange">😡</span>
+  </div>
+</div>
+
+<!-- Formulár -->
+<div id="form">
+  <p>Zadaj svoj štát a mesto:</p>
+  <input type="text" id="country" placeholder="Štát" required>
+  <input type="text" id="city" placeholder="Mesto" required>
+  <button id="submit">Odoslať</button>
+</div>
+
+<!-- Mapa -->
+<div id="map"></div>
+
+<script>
+  // ---------- Firebase config ----------
+  const firebaseConfig = {
+    apiKey: "AIzaSyCkZ_SFY3jHZgF9UYE8ywSRROeWiqw0Ttw",
+    authDomain: "feelings-map-b3c7e.firebaseapp.com",
+    projectId: "feelings-map-b3c7e",
+    storageBucket: "feelings-map-b3c7e.firebasestorage.app",
+    messagingSenderId: "453524861846",
+    appId: "1:453524861846:web:3ad3a4b09929488447a3b7",
+    measurementId: "G-MVL4PVKDL1"
+  };
+
+  // Inicializácia Firebase
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+
+  // ---------- MAPA ----------
+  const map = L.map('map').setView([20,0],2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution:'© OpenStreetMap' }).addTo(map);
+  const markers = L.layerGroup().addTo(map);
+
+  let selectedColor = null;
+
+  // Klik na emoji
+  document.querySelectorAll('.emoji').forEach(el=>{
+    el.addEventListener('click', ()=>{
+      selectedColor = el.dataset.color;
+      document.getElementById('form').style.display = "block";
+    });
+  });
+
+  // Odoslanie pocitu
+  document.getElementById('submit').addEventListener('click', async ()=>{
+    const country = document.getElementById('country').value.trim();
+    const city = document.getElementById('city').value.trim();
+    if(!country || !city || !selectedColor){ alert("Vyplň všetko!"); return;}
+
+    try {
+      // Geocoding - súradnice
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?city=${city}&country=${country}&format=json`);
+      const data = await res.json();
+      if(data.length===0){ alert("Mesto sa nenašlo!"); return;}
+      const lat = parseFloat(data[0].lat);
+      const lon = parseFloat(data[0].lon);
+
+      // Uloženie do Firestore
+      await db.collection("feelings").add({city,country,lat,lon,color:selectedColor,createdAt:new Date()});
+
+      document.getElementById('form').style.display="none";
+      document.getElementById('country').value="";
+      document.getElementById('city').value="";
+      loadAll();
+    } catch(err) {
+      alert("Chyba pri získaní súradníc alebo uložení: "+err.message);
+    }
+  });
+
+  // Načítanie všetkých bodiek
+  async function loadAll(){
+    markers.clearLayers();
+    const snapshot = await db.collection("feelings").orderBy("createdAt").get();
+    snapshot.forEach(doc=>{
+      const f = doc.data();
+      L.circleMarker([f.lat,f.lon], {radius:8, color:f.color, fillColor:f.color, fillOpacity:0.8})
+        .addTo(markers).bindPopup(`${f.city}, ${f.country}`);
+    });
+  }
+
+  // Načítanie po spustení
+  loadAll();
+</script>
+
+</body>
+</html>
